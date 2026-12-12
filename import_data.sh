@@ -49,7 +49,8 @@ while [[ $loop_count -eq 0 ]] || [[ $i -lt $loop_count ]] ; do
 			unset $(compgen -v | grep '^ble_')
 			echo "$(timenow) SYSTEM * BLE adapter is ON in export2garmin.cfg file, check if available"
 			ble_check=$(python3 -B $path/miscale/miscale_ble.py)
-			if [[ $ble_check == *"failed"* ]] ; then
+			# miscale_ble.py prints "starting BLE scan" only once the adapter works, a crash or traceback leaves it out
+			if [[ $ble_check == *"failed"* || $ble_check != *"starting BLE scan"* ]] ; then
 				echo "$(timenow) SYSTEM * BLE adapter  not working, skip scanning check if temp.log file exists"
 			else ble_status=ok
 				[[ $ble_check =~ (h.{21}\)) ]] && hci_mac=${BASH_REMATCH[1]}
@@ -135,7 +136,7 @@ while [[ $loop_count -eq 0 ]] || [[ $i -lt $loop_count ]] ; do
 					if [[ $ble_arg_hci == $s400_arg_hci && $ble_arg_hci2mac == "off" && $s400_arg_hci2mac == "off" ]] || [[ $ble_arg_mac == $s400_arg_mac && $ble_arg_hci2mac == "on" && $s400_arg_hci2mac == "on" ]]; then
 						echo "$(timenow) S400 * The same BLE adapters, check arg_hci or arg_mac parameter in export2garmin.cfg"
 					else ble_check=$(python3 -B $path/miscale/miscale_ble.py -a $s400_arg_hci -bt $s400_arg_hci2mac -mac $s400_arg_mac)
-						if [[ $ble_check == *"failed"* ]] ; then
+						if [[ $ble_check == *"failed"* || $ble_check != *"starting BLE scan"* ]] ; then
 							echo "$(timenow) S400 * BLE adapter  not working, skip scanning"
 						else [[ $ble_check =~ (h.{21}\)) ]] && hci_mac=${BASH_REMATCH[1]}
 							echo "$(timenow) S400 * BLE adapter $hci_mac working, importing data from a BLE adapter"
@@ -161,7 +162,7 @@ while [[ $loop_count -eq 0 ]] || [[ $i -lt $loop_count ]] ; do
 
 		# Check time synchronization between scale and OS (Mi Body Composition Scale 2)
 		if [[ $switch_miscale == "on" && $switch_s400 == "off" ]] || [[ $switch_mqtt == "on" && $switch_s400 == "off" ]] ; then
-			if [[ -n $miscale_unixtime ]] ; then
+			if [[ $miscale_unixtime =~ ^[0-9]+$ ]] ; then
 				source <(grep miscale_time_ $path/user/export2garmin.cfg)
 				miscale_os_unixtime=$(date +%s)
 				miscale_time_zone=$(date +%z)

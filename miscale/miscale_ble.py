@@ -7,6 +7,9 @@ import time
 from datetime import datetime as dt
 from bluepy import btle
 
+# Cron and other minimal environments leave sbin out of PATH, where rfkill, modprobe and hciconfig live
+os.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/local/sbin:/usr/sbin:/sbin"
+
 # Version info
 print("""
 =============================================
@@ -74,13 +77,38 @@ class miScale(btle.DefaultDelegate):
                 print(f"{dt.now().strftime('%d.%m.%Y-%H:%M:%S')} MISCALE|S400|OMRON * Incorrect configuration in export2garmin.cfg file, finished BLE scan")
                 exit()
 
+    # Run a system command quietly, a missing tool must not abort the BLE check
+    def run_quiet(self, cmd):
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            pass
+
+    # Rebind BLE adapter to its kernel driver, power-cycles a hung controller (USB or UART, e.g. Raspberry Pi built-in)
+    def rebind_adapter(self, hci):
+        dev = os.path.realpath(f"/sys/class/bluetooth/hci{hci}/device")
+        driver = os.path.realpath(os.path.join(dev, "driver"))
+        if not os.path.isdir(driver):
+            return
+        try:
+            with open(os.path.join(driver, "unbind"), "w") as f:
+                f.write(os.path.basename(dev))
+            time.sleep(2)
+            with open(os.path.join(driver, "bind"), "w") as f:
+                f.write(os.path.basename(dev))
+            time.sleep(5)
+        except OSError:
+            pass
+
     # Verifying correct working of BLE adapter, max 3 times
-    def restart_bluetooth(self):
-        subprocess.run(["rfkill", "unblock", "bluetooth"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def restart_bluetooth(self, hci=None):
+        self.run_quiet(["rfkill", "unblock", "bluetooth"])
         time.sleep(1)
-        subprocess.run(["modprobe", "btusb"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.run_quiet(["modprobe", "btusb"])
         time.sleep(1)
-        subprocess.run(["systemctl", "restart", "bluetooth.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if hci is not None:
+            self.rebind_adapter(hci)
+        self.run_quiet(["systemctl", "restart", "bluetooth.service"])
         time.sleep(1)
     def run(self):
         print(f"{dt.now().strftime('%d.%m.%Y-%H:%M:%S')} * Checking if a BLE adapter is detected")
@@ -104,7 +132,7 @@ class miScale(btle.DefaultDelegate):
                     ble_arg_mac_read = [line.split()[1] for line in hci_out.splitlines() if f"hci{ble_arg_hci}" in line][0]
                     ble_success = True
             if ble_success is False:
-                self.restart_bluetooth()
+                self.restart_bluetooth(None if ble_arg_hci2mac == "on" else ble_arg_hci)
             else:
                 print(f"{dt.now().strftime('%d.%m.%Y-%H:%M:%S')} * BLE adapter hci{ble_arg_hci_read}({ble_arg_mac_read}) detected, check BLE adapter connection")
                 break
@@ -131,9 +159,9 @@ class miScale(btle.DefaultDelegate):
                 break
             except btle.BTLEManagementError:
                 print(f"{dt.now().strftime('%d.%m.%Y-%H:%M:%S')} * Connection error, restarting BLE adapter hci{ble_arg_hci_read}({ble_arg_mac_read})")
-                subprocess.run(["hciconfig", f"hci{ble_arg_hci_read}", "down"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.run_quiet(["hciconfig", f"hci{ble_arg_hci_read}", "down"])
                 time.sleep(1)
-                subprocess.run(["hciconfig", f"hci{ble_arg_hci_read}", "up"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.run_quiet(["hciconfig", f"hci{ble_arg_hci_read}", "up"])
                 time.sleep(1)
         if con_error == 3 and not con_success:
             print(f"{dt.now().strftime('%d.%m.%Y-%H:%M:%S')} * Failed to connect to BLE adapter hci{ble_arg_hci_read}({ble_arg_mac_read}) by {con_error} attempts")
